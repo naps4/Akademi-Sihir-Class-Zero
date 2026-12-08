@@ -1,0 +1,626 @@
+import {Easing, interpolate, random} from 'remotion';
+import {type StickmanPose} from '../components/StickmanRig';
+import {clamp, lerp, lerpVec2, type Vec2} from '../utils/ik';
+
+export const FLOOR_Y = 820;
+export const HIT1_RAW_FRAME = 147;
+export const HIT2_RAW_FRAME = 207;
+export const HIT_STOP_FRAMES = 3;
+
+export type FightTiming = {
+  readonly rawFrame: number;
+  readonly poseFrame: number;
+  readonly isHitStop: boolean;
+  readonly hit1Elapsed: number;
+  readonly hit2Elapsed: number;
+  readonly shakeX: number;
+  readonly shakeY: number;
+};
+
+export const getFightTiming = (rawFrame: number): FightTiming => {
+  let poseFrame = rawFrame;
+  let isHitStop = false;
+
+  if (rawFrame >= HIT1_RAW_FRAME && rawFrame < HIT1_RAW_FRAME + HIT_STOP_FRAMES) {
+    poseFrame = HIT1_RAW_FRAME;
+    isHitStop = true;
+  } else if (
+    rawFrame >= HIT1_RAW_FRAME + HIT_STOP_FRAMES &&
+    rawFrame < HIT2_RAW_FRAME
+  ) {
+    poseFrame = rawFrame - HIT_STOP_FRAMES;
+  } else if (
+    rawFrame >= HIT2_RAW_FRAME &&
+    rawFrame < HIT2_RAW_FRAME + HIT_STOP_FRAMES
+  ) {
+    poseFrame = HIT2_RAW_FRAME - HIT_STOP_FRAMES;
+    isHitStop = true;
+  } else if (rawFrame >= HIT2_RAW_FRAME + HIT_STOP_FRAMES) {
+    poseFrame = rawFrame - HIT_STOP_FRAMES * 2;
+  }
+
+  const hit1Elapsed = rawFrame - HIT1_RAW_FRAME;
+  const hit2Elapsed = rawFrame - HIT2_RAW_FRAME;
+
+  // Screen shake on Hit 1 (medium-heavy) and Hit 2 (massive shatter)
+  let shakeAmp = 0;
+  if (hit1Elapsed >= 0 && hit1Elapsed < 20) {
+    shakeAmp += (1 - hit1Elapsed / 20) * 18;
+  }
+  if (hit2Elapsed >= 0 && hit2Elapsed < 28) {
+    shakeAmp += (1 - hit2Elapsed / 28) * 32;
+  }
+
+  const shakeX =
+    shakeAmp > 0 ? (random(`shake-x-${rawFrame}`) - 0.5) * 2 * shakeAmp : 0;
+  const shakeY =
+    shakeAmp > 0 ? (random(`shake-y-${rawFrame}`) - 0.5) * 2 * shakeAmp : 0;
+
+  return {
+    rawFrame,
+    poseFrame,
+    isHitStop,
+    hit1Elapsed,
+    hit2Elapsed,
+    shakeX,
+    shakeY,
+  };
+};
+
+export const RUN_CYCLE_DISTANCE = 275;
+export const RUN_CYCLE_FRAMES = 36;
+const RUN_STANCE_FRACTION = 0.38;
+const RUN_SWING_FRACTION = 1 - RUN_STANCE_FRACTION;
+const RUN_FOOT_LAND_X = 52;
+
+const computeRunLeg = (
+  hipX: number,
+  uRaw: number,
+): {
+  readonly footTarget: Vec2;
+} => {
+  const u = ((uRaw % 1) + 1) % 1;
+
+  if (u < RUN_STANCE_FRACTION) {
+    // Stance: foot remains stationary on the ground while hip moves forward
+    const offsetX = RUN_FOOT_LAND_X - u * RUN_CYCLE_DISTANCE;
+    return {
+      footTarget: {
+        x: hipX + offsetX,
+        y: FLOOR_Y,
+      },
+    };
+  }
+
+  // Swing: C1-continuous cubic Hermite matching exact stance velocity at toe-off and touchdown
+  const s = (u - RUN_STANCE_FRACTION) / RUN_SWING_FRACTION;
+  const s2 = s * s;
+  const s3 = s2 * s;
+  const toeOffX = RUN_FOOT_LAND_X - RUN_STANCE_FRACTION * RUN_CYCLE_DISTANCE;
+  const endpointSlope = -RUN_SWING_FRACTION * RUN_CYCLE_DISTANCE;
+
+  const h00 = 2 * s3 - 3 * s2 + 1;
+  const h10 = s3 - 2 * s2 + s;
+  const h01 = -2 * s3 + 3 * s2;
+  const h11 = s3 - s2;
+
+  const offsetX =
+    h00 * toeOffX +
+    h10 * endpointSlope +
+    h01 * RUN_FOOT_LAND_X +
+    h11 * endpointSlope;
+
+  // Smooth bell curve so vertical velocity is 0 at lift-off and touchdown (no snap)
+  const sinS = Math.sin(s * Math.PI);
+  const liftY = 48 * sinS * sinS;
+
+  return {
+    footTarget: {
+      x: hipX + offsetX,
+      y: FLOOR_Y - liftY,
+    },
+  };
+};
+
+const computeBentArmHand = (
+  shoulder: Vec2,
+  upperArmAngleDeg: number,
+  upperArmLen = 50,
+  forearmLen = 48,
+): Vec2 => {
+  const rad = (upperArmAngleDeg * Math.PI) / 180;
+  const elbow: Vec2 = {
+    x: shoulder.x + Math.sin(rad) * upperArmLen,
+    y: shoulder.y + Math.cos(rad) * upperArmLen,
+  };
+  // Forearm bent ~90 degrees forward/upward from upper arm
+  return {
+    x: elbow.x + Math.cos(rad) * forearmLen,
+    y: elbow.y - Math.sin(rad) * forearmLen,
+  };
+};
+
+export const computeRunPose = (
+  hipX: number,
+  cycleProgress: number,
+  leanDeg = 16,
+): StickmanPose => {
+  const u = ((cycleProgress % 1) + 1) % 1;
+
+  // Hip bobs down/up twice per full cycle (lowest at each mid-stance, highest at flight)
+  const bob = Math.cos((u - RUN_STANCE_FRACTION * 0.5) * Math.PI * 4) * 5;
+  const hip: Vec2 = {x: hipX, y: FLOOR_Y - 93 + bob};
+
+  const leftLeg = computeRunLeg(hipX, u);
+  const rightLeg = computeRunLeg(hipX, u + 0.5);
+
+  const torsoRad = (leanDeg * Math.PI) / 180;
+  const shoulder: Vec2 = {
+    x: hip.x + Math.sin(torsoRad) * 92,
+    y: hip.y - Math.cos(torsoRad) * 92,
+  };
+
+  // Arms swing opposite to legs with ~90 degree elbow bend
+  // u = 0: left leg forward, so right arm swings forward and left arm swings back
+  const armWave = Math.cos(u * Math.PI * 2);
+  const rightArmAngle = -6 + 38 * armWave;
+  const leftArmAngle = -6 - 38 * armWave;
+
+  return {
+    hip,
+    torsoAngle: leanDeg,
+    headTilt: -leanDeg * 0.35,
+    leftHandTarget: computeBentArmHand(shoulder, leftArmAngle),
+    rightHandTarget: computeBentArmHand(shoulder, rightArmAngle),
+    leftFootTarget: leftLeg.footTarget,
+    rightFootTarget: rightLeg.footTarget,
+    leftArmBend: 1,
+    rightArmBend: 1,
+    leftLegBend: -1,
+    rightLegBend: -1,
+  };
+};
+
+const lerpPose = (a: StickmanPose, b: StickmanPose, t: number): StickmanPose => {
+  const k = clamp(t, 0, 1);
+  return {
+    hip: lerpVec2(a.hip, b.hip, k),
+    torsoAngle: lerp(a.torsoAngle, b.torsoAngle, k),
+    headTilt: lerp(a.headTilt ?? 0, b.headTilt ?? 0, k),
+    leftHandTarget: lerpVec2(a.leftHandTarget, b.leftHandTarget, k),
+    rightHandTarget: lerpVec2(a.rightHandTarget, b.rightHandTarget, k),
+    leftFootTarget: lerpVec2(a.leftFootTarget, b.leftFootTarget, k),
+    rightFootTarget: lerpVec2(a.rightFootTarget, b.rightFootTarget, k),
+    leftArmBend: b.leftArmBend ?? a.leftArmBend,
+    rightArmBend: b.rightArmBend ?? a.rightArmBend,
+    leftLegBend: b.leftLegBend ?? a.leftLegBend,
+    rightLegBend: b.rightLegBend ?? a.rightLegBend,
+  };
+};
+
+export const getRakaPose = (poseFrame: number): {
+  readonly pose: StickmanPose;
+  readonly speedFactor: number;
+} => {
+  const f = clamp(poseFrame, 0, 300);
+
+  // Ready crouch pose (0..25)
+  const crouchPose: StickmanPose = {
+    hip: {x: 220, y: FLOOR_Y - 84},
+    torsoAngle: 28,
+    headTilt: -14,
+    leftHandTarget: {x: 285, y: FLOOR_Y - 142},
+    rightHandTarget: {x: 255, y: FLOOR_Y - 122},
+    leftFootTarget: {x: 255, y: FLOOR_Y},
+    rightFootTarget: {x: 175, y: FLOOR_Y},
+    leftArmBend: 1,
+    rightArmBend: 1,
+    leftLegBend: -1,
+    rightLegBend: -1,
+  };
+
+  // Sprint phase (25..124)
+  if (f < 25) {
+    const breathe = Math.sin(f * 0.14) * 2.5;
+    return {
+      pose: {
+        ...crouchPose,
+        hip: {x: crouchPose.hip.x, y: crouchPose.hip.y + breathe},
+      },
+      speedFactor: 0,
+    };
+  }
+
+  const brakePose: StickmanPose = {
+    hip: {x: 1005, y: FLOOR_Y - 88},
+    torsoAngle: 12,
+    headTilt: -6,
+    leftHandTarget: {x: 1045, y: FLOOR_Y - 148},
+    rightHandTarget: {x: 1030, y: FLOOR_Y - 135},
+    leftFootTarget: {x: 1060, y: FLOOR_Y},
+    rightFootTarget: {x: 960, y: FLOOR_Y},
+    leftArmBend: 1,
+    rightArmBend: 1,
+    leftLegBend: -1,
+    rightLegBend: -1,
+  };
+
+  if (f < 124) {
+    const tRun = (f - 25) / (124 - 25);
+    const easedRun = Easing.bezier(0.32, 0.04, 0.52, 1)(tRun);
+    const hipX = lerp(220, 1005, easedRun);
+    const cycleProgress = (hipX - 220) / RUN_CYCLE_DISTANCE;
+    const brakeT = Easing.inOut(Easing.quad)(clamp((f - 110) / 14, 0, 1));
+    const lean = lerp(lerp(13, 18, clamp(tRun * 1.4, 0, 1)), 12, brakeT);
+    const runPose = computeRunPose(hipX, cycleProgress, lean);
+
+    // Smooth blend out of starting crouch in first 10 frames, then gradual brake into planted stance
+    const startBlend = clamp((f - 25) / 10, 0, 1);
+    const afterStart =
+      startBlend < 1 ? lerpPose(crouchPose, runPose, startBlend) : runPose;
+    const finalRunPose =
+      brakeT > 0 ? lerpPose(afterStart, brakePose, brakeT) : afterStart;
+
+    const runSpeed = clamp(0.35 + tRun * 0.65, 0, 1);
+    return {
+      pose: finalRunPose,
+      speedFactor: lerp(runSpeed, 0.35, brakeT),
+    };
+  }
+
+  // Wind-up into Hit 1 (124..147)
+  const hit1WindupPose: StickmanPose = {
+    hip: {x: 1035, y: FLOOR_Y - 88},
+    torsoAngle: 20,
+    headTilt: -10,
+    leftHandTarget: {x: 1015, y: FLOOR_Y - 155},
+    rightHandTarget: {x: 1095, y: FLOOR_Y - 150},
+    leftFootTarget: {x: 1085, y: FLOOR_Y},
+    rightFootTarget: {x: 980, y: FLOOR_Y},
+    leftArmBend: 1,
+    rightArmBend: 1,
+    leftLegBend: -1,
+    rightLegBend: -1,
+  };
+
+  // Hit 1 impact: Left straight into magic circle center (1246, 655)
+  const hit1ImpactPose: StickmanPose = {
+    hip: {x: 1090, y: FLOOR_Y - 86},
+    torsoAngle: 44,
+    headTilt: -26,
+    leftHandTarget: {x: 1246, y: 655},
+    rightHandTarget: {x: 1110, y: FLOOR_Y - 125},
+    leftFootTarget: {x: 1148, y: FLOOR_Y},
+    rightFootTarget: {x: 1015, y: FLOOR_Y},
+    leftArmBend: 1,
+    rightArmBend: 1,
+    leftLegBend: -1,
+    rightLegBend: -1,
+  };
+
+  if (f < 134) {
+    const t = Easing.inOut(Easing.quad)((f - 124) / 10);
+    return {
+      pose: lerpPose(brakePose, hit1WindupPose, t),
+      speedFactor: lerp(0.35, 0.75, t),
+    };
+  }
+
+  if (f <= 147) {
+    const t = Easing.in(Easing.cubic)((f - 134) / 13);
+    return {
+      pose: lerpPose(hit1WindupPose, hit1ImpactPose, t),
+      speedFactor: 1,
+    };
+  }
+
+  // Step-in & chamber for Hit 2 (147..186)
+  const chamberHit2Pose: StickmanPose = {
+    hip: {x: 1112, y: FLOOR_Y - 86},
+    torsoAngle: 14,
+    headTilt: -8,
+    leftHandTarget: {x: 1185, y: FLOOR_Y - 155},
+    rightHandTarget: {x: 1072, y: FLOOR_Y - 148},
+    leftFootTarget: {x: 1176, y: FLOOR_Y},
+    rightFootTarget: {x: 1052, y: FLOOR_Y},
+    leftArmBend: 1,
+    rightArmBend: 1,
+    leftLegBend: -1,
+    rightLegBend: -1,
+  };
+
+  if (f < 184) {
+    const t = Easing.bezier(0.25, 0.8, 0.35, 1)((f - 147) / 37);
+    return {
+      pose: lerpPose(hit1ImpactPose, chamberHit2Pose, t),
+      speedFactor: clamp(1 - (f - 147) / 18, 0.15, 0.8),
+    };
+  }
+
+  // Hit 2 impact: Devastating full-extension right cross through magic circle!
+  const hit2ImpactPose: StickmanPose = {
+    hip: {x: 1135, y: FLOOR_Y - 88},
+    torsoAngle: 48,
+    headTilt: -28,
+    leftHandTarget: {x: 1142, y: FLOOR_Y - 135},
+    rightHandTarget: {x: 1292, y: 655},
+    leftFootTarget: {x: 1205, y: FLOOR_Y},
+    rightFootTarget: {x: 1055, y: FLOOR_Y},
+    leftArmBend: 1,
+    rightArmBend: 1,
+    leftLegBend: -1,
+    rightLegBend: -1,
+  };
+
+  if (f <= 204) {
+    const t = Easing.in(Easing.cubic)((f - 184) / 20);
+    return {
+      pose: lerpPose(chamberHit2Pose, hit2ImpactPose, t),
+      speedFactor: 1,
+    };
+  }
+
+  // Follow-through & recovery combat stance (204..294)
+  const recoveryPose: StickmanPose = {
+    hip: {x: 1178, y: FLOOR_Y - 96},
+    torsoAngle: 18,
+    headTilt: -10,
+    leftHandTarget: {x: 1245, y: FLOOR_Y - 165},
+    rightHandTarget: {x: 1218, y: FLOOR_Y - 145},
+    leftFootTarget: {x: 1236, y: FLOOR_Y},
+    rightFootTarget: {x: 1122, y: FLOOR_Y},
+    leftArmBend: 1,
+    rightArmBend: 1,
+    leftLegBend: -1,
+    rightLegBend: -1,
+  };
+
+  const tRec = Easing.out(Easing.cubic)(clamp((f - 204) / 38, 0, 1));
+  const basePose = lerpPose(hit2ImpactPose, recoveryPose, tRec);
+  const settleBreathe = f > 242 ? Math.sin((f - 242) * 0.12) * 2 : 0;
+
+  return {
+    pose: {
+      ...basePose,
+      hip: {x: basePose.hip.x, y: basePose.hip.y + settleBreathe},
+    },
+    speedFactor: clamp(1 - (f - 204) / 22, 0, 1),
+  };
+};
+
+export const getLeonPose = (poseFrame: number): StickmanPose => {
+  const f = clamp(poseFrame, 0, 300);
+
+  const idleStart: StickmanPose = {
+    hip: {x: 1485, y: FLOOR_Y - 102},
+    torsoAngle: -6,
+    headTilt: 4,
+    leftHandTarget: {x: 1435, y: FLOOR_Y - 125},
+    rightHandTarget: {x: 1455, y: FLOOR_Y - 115},
+    leftFootTarget: {x: 1445, y: FLOOR_Y},
+    rightFootTarget: {x: 1525, y: FLOOR_Y},
+    leftArmBend: -1,
+    rightArmBend: -1,
+    leftLegBend: 1,
+    rightLegBend: 1,
+  };
+
+  const castPose: StickmanPose = {
+    hip: {x: 1480, y: FLOOR_Y - 100},
+    torsoAngle: -14,
+    headTilt: 8,
+    leftHandTarget: {x: 1372, y: 642},
+    rightHandTarget: {x: 1390, y: 672},
+    leftFootTarget: {x: 1432, y: FLOOR_Y},
+    rightFootTarget: {x: 1528, y: FLOOR_Y},
+    leftArmBend: -1,
+    rightArmBend: -1,
+    leftLegBend: 1,
+    rightLegBend: 1,
+  };
+
+  if (f < 36) {
+    const t = Easing.bezier(0.22, 1, 0.36, 1)(f / 36);
+    return lerpPose(idleStart, castPose, t);
+  }
+
+  // Casting & charging magic circle (36..147)
+  if (f <= 147) {
+    const pulse = Math.sin(f * 0.16) * 3;
+    const thrust = f > 122 ? Easing.out(Easing.quad)((f - 122) / 25) * 18 : 0;
+    return {
+      ...castPose,
+      hip: {x: castPose.hip.x - thrust * 0.4, y: castPose.hip.y + pulse * 0.5},
+      leftHandTarget: {
+        x: castPose.leftHandTarget.x - thrust,
+        y: castPose.leftHandTarget.y + pulse,
+      },
+      rightHandTarget: {
+        x: castPose.rightHandTarget.x - thrust,
+        y: castPose.rightHandTarget.y - pulse,
+      },
+    };
+  }
+
+  // Recoil from Hit 1 & brace (147..204)
+  const hit1RecoilPose: StickmanPose = {
+    hip: {x: 1515, y: FLOOR_Y - 96},
+    torsoAngle: 6,
+    headTilt: -4,
+    leftHandTarget: {x: 1412, y: 650},
+    rightHandTarget: {x: 1425, y: 682},
+    leftFootTarget: {x: 1460, y: FLOOR_Y},
+    rightFootTarget: {x: 1568, y: FLOOR_Y},
+    leftArmBend: -1,
+    rightArmBend: -1,
+    leftLegBend: 1,
+    rightLegBend: 1,
+  };
+
+  if (f < 172) {
+    const t = Easing.out(Easing.cubic)((f - 147) / 25);
+    return lerpPose(castPose, hit1RecoilPose, t);
+  }
+
+  if (f <= 204) {
+    const t = Easing.inOut(Easing.quad)((f - 172) / 32);
+    return lerpPose(hit1RecoilPose, {
+      ...castPose,
+      hip: {x: 1502, y: FLOOR_Y - 98},
+      leftHandTarget: {x: 1392, y: 645},
+      rightHandTarget: {x: 1410, y: 675},
+      leftFootTarget: {x: 1450, y: FLOOR_Y},
+      rightFootTarget: {x: 1552, y: FLOOR_Y},
+    }, t);
+  }
+
+  // Knocked back by shattering Hit 2! (204..294)
+  const knockbackPeak: StickmanPose = {
+    hip: {x: 1615, y: FLOOR_Y - 90},
+    torsoAngle: 22,
+    headTilt: -10,
+    leftHandTarget: {x: 1515, y: 655},
+    rightHandTarget: {x: 1545, y: 695},
+    leftFootTarget: {x: 1560, y: FLOOR_Y - 12},
+    rightFootTarget: {x: 1665, y: FLOOR_Y},
+    leftArmBend: -1,
+    rightArmBend: -1,
+    leftLegBend: 1,
+    rightLegBend: 1,
+  };
+
+  const landGuard: StickmanPose = {
+    hip: {x: 1645, y: FLOOR_Y - 94},
+    torsoAngle: -8,
+    headTilt: 4,
+    leftHandTarget: {x: 1575, y: 678},
+    rightHandTarget: {x: 1615, y: 705},
+    leftFootTarget: {x: 1588, y: FLOOR_Y},
+    rightFootTarget: {x: 1698, y: FLOOR_Y},
+    leftArmBend: -1,
+    rightArmBend: -1,
+    leftLegBend: 1,
+    rightLegBend: 1,
+  };
+
+  if (f < 232) {
+    const t = Easing.out(Easing.cubic)((f - 204) / 28);
+    return lerpPose(hit1RecoilPose, knockbackPeak, t);
+  }
+
+  const tLand = Easing.out(Easing.quad)(clamp((f - 232) / 30, 0, 1));
+  return lerpPose(knockbackPeak, landGuard, tLand);
+};
+
+export const getMagicCircleState = (
+  rawFrame: number,
+  poseFrame: number,
+): {
+  readonly center: Vec2;
+  readonly scale: number;
+  readonly opacity: number;
+  readonly rotationDeg: number;
+  readonly chargeIntensity: number;
+  readonly damageStage: number;
+  readonly squashX: number;
+} => {
+  const center: Vec2 = {x: 1246, y: 655};
+
+  // Blooms into existence f 10..42
+  const scale = interpolate(rawFrame, [10, 42], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.out(Easing.back(1.4)),
+  });
+
+  const damageStage =
+    rawFrame >= HIT2_RAW_FRAME ? 2 : rawFrame >= HIT1_RAW_FRAME ? 1 : 0;
+
+  // Disappears on shatter (Hit 2)
+  const opacity =
+    rawFrame < 10
+      ? 0
+      : rawFrame >= HIT2_RAW_FRAME
+        ? 0
+        : rawFrame >= HIT1_RAW_FRAME
+          ? 0.92 - Math.sin((rawFrame - HIT1_RAW_FRAME) * 0.8) * 0.14
+          : interpolate(rawFrame, [10, 24], [0, 1], {
+              extrapolateLeft: 'clamp',
+              extrapolateRight: 'clamp',
+            });
+
+  const rotationDeg = poseFrame * 2.6;
+  const chargeIntensity =
+    rawFrame < 36
+      ? interpolate(rawFrame, [10, 36], [0.2, 0.7], {
+          extrapolateLeft: 'clamp',
+          extrapolateRight: 'clamp',
+        })
+      : interpolate(poseFrame, [36, 147], [0.7, 1.35], {
+          extrapolateLeft: 'clamp',
+          extrapolateRight: 'clamp',
+        });
+
+  let squashX = 0;
+  if (rawFrame >= HIT1_RAW_FRAME && rawFrame < HIT1_RAW_FRAME + 14) {
+    squashX = Math.sin(((rawFrame - HIT1_RAW_FRAME) / 14) * Math.PI) * 1.1;
+  }
+
+  return {
+    center,
+    scale,
+    opacity,
+    rotationDeg,
+    chargeIntensity,
+    damageStage,
+    squashX,
+  };
+};
+
+export const getCameraState = (
+  rawFrame: number,
+  timing: FightTiming,
+): {
+  readonly zoom: number;
+  readonly focusX: number;
+  readonly focusY: number;
+} => {
+  // Dynamic anime camera: starts wide, tracks Raka in, tightens at the clash, eases slightly out
+  const zoom = interpolate(
+    rawFrame,
+    [0, 45, 130, 147, 207, 260],
+    [1.0, 1.04, 1.14, 1.18, 1.24, 1.1],
+    {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+      easing: Easing.inOut(Easing.cubic),
+    },
+  );
+
+  const focusX = interpolate(
+    rawFrame,
+    [0, 45, 130, 150, 210, 270],
+    [960, 960, 1140, 1210, 1270, 1320],
+    {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+      easing: Easing.inOut(Easing.quad),
+    },
+  );
+
+  const focusY = interpolate(
+    rawFrame,
+    [0, 147, 207, 270],
+    [610, 650, 660, 645],
+    {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    },
+  );
+
+  return {
+    zoom,
+    focusX: focusX + timing.shakeX,
+    focusY: focusY + timing.shakeY,
+  };
+};
