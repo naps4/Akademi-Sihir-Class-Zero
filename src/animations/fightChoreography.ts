@@ -1,6 +1,12 @@
 import {Easing, interpolate, random} from 'remotion';
 import {type StickmanPose} from '../components/StickmanRig';
-import {clamp, lerp, lerpVec2, type Vec2} from '../utils/ik';
+import {
+  clamp,
+  computeLockedGaitFoot,
+  lerp,
+  lerpVec2,
+  type Vec2,
+} from '../utils/ik';
 
 export const FLOOR_Y = 820;
 export const HIT1_RAW_FRAME = 147;
@@ -622,5 +628,398 @@ export const getCameraState = (
     zoom,
     focusX: focusX + timing.shakeX,
     focusY: focusY + timing.shakeY,
+  };
+};
+
+// ============================================================================
+// REUSABLE ACTION PRESETS & DYNAMIC CAMERA (Ref: stick-motion, stickman-video-skill, stickman-animation-studio)
+// ============================================================================
+
+export type FootLockResult = {
+  readonly left: boolean;
+  readonly right: boolean;
+  readonly leftPlantX: number;
+  readonly rightPlantX: number;
+};
+
+export type ActionPoseResult = {
+  readonly pose: StickmanPose;
+  readonly footLock: FootLockResult;
+};
+
+/**
+ * Steady grounded walk cycle with algebraic foot-locking (duty = 0.60).
+ * Stance foot remains pinned in world space while hip advances.
+ */
+export const createWalkCyclePose = ({
+  hipX,
+  distanceTraveled,
+  floorY,
+  facing = 1,
+  cycleDistance = 176,
+  stepHeight = 20,
+  leanDeg = 6,
+}: {
+  readonly hipX: number;
+  readonly distanceTraveled: number;
+  readonly floorY: number;
+  readonly facing?: 1 | -1;
+  readonly cycleDistance?: number;
+  readonly stepHeight?: number;
+  readonly leanDeg?: number;
+}): ActionPoseResult => {
+  const phase = distanceTraveled / cycleDistance;
+  const duty = 0.6;
+  const left = computeLockedGaitFoot(
+    hipX,
+    phase,
+    cycleDistance,
+    duty,
+    stepHeight,
+    floorY,
+    facing,
+    34,
+  );
+  const right = computeLockedGaitFoot(
+    hipX,
+    phase + 0.5,
+    cycleDistance,
+    duty,
+    stepHeight,
+    floorY,
+    facing,
+    34,
+  );
+
+  const bob = Math.abs(Math.sin(phase * Math.PI * 2)) * 4;
+  const hip: Vec2 = {x: hipX, y: floorY - 102 - bob};
+
+  // Counter-swinging arms with subtle elbow bend
+  const swing = Math.cos(phase * Math.PI * 2) * 26;
+  const leftHandTarget: Vec2 = {
+    x: hip.x - facing * swing + facing * 10,
+    y: hip.y - 46 + Math.abs(swing) * 0.2,
+  };
+  const rightHandTarget: Vec2 = {
+    x: hip.x + facing * swing + facing * 10,
+    y: hip.y - 46 + Math.abs(swing) * 0.2,
+  };
+
+  return {
+    pose: {
+      hip,
+      torsoAngle: facing * leanDeg,
+      headTilt: -facing * leanDeg * 0.45,
+      leftHandTarget,
+      rightHandTarget,
+      leftFootTarget: left.foot,
+      rightFootTarget: right.foot,
+      leftArmBend: facing,
+      rightArmBend: facing,
+      leftLegBend: facing === 1 ? -1 : 1,
+      rightLegBend: facing === 1 ? -1 : 1,
+    },
+    footLock: {
+      left: left.isStance,
+      right: right.isStance,
+      leftPlantX: left.foot.x,
+      rightPlantX: right.foot.x,
+    },
+  };
+};
+
+/**
+ * Anticipation crouch before a dash/strike/jump.
+ * Guards hipDrop (< 0.28 * legLength) & widens stance per stick-motion anatomy rules
+ * so knees never collapse unnaturally, with both feet firmly locked to floorY.
+ */
+export const createAnticipationPose = ({
+  hipX,
+  floorY,
+  facing = 1,
+  charge01,
+}: {
+  readonly hipX: number;
+  readonly floorY: number;
+  readonly facing?: 1 | -1;
+  readonly charge01: number;
+}): ActionPoseResult => {
+  const c = clamp(charge01, 0, 1);
+  const hipDrop = 26 * c;
+  // Weight shifts back over rear foot before launching forward
+  const hip: Vec2 = {x: hipX - facing * 16 * c, y: floorY - 98 + hipDrop};
+  const frontFootX = hipX + facing * (34 + 14 * c);
+  const backFootX = hipX - facing * (36 + 18 * c);
+
+  return {
+    pose: {
+      hip,
+      torsoAngle: facing * lerp(10, 32, c),
+      headTilt: -facing * lerp(4, 22, c),
+      // Asymmetric arms: front guard arm held high; rear power arm cocked deep back
+      leftHandTarget: {
+        x: hip.x + facing * lerp(30, 42, c),
+        y: hip.y - lerp(58, 46, c),
+      },
+      rightHandTarget: {
+        x: hip.x - facing * lerp(12, 44, c),
+        y: hip.y - lerp(44, 22, c),
+      },
+      leftFootTarget: {x: frontFootX, y: floorY},
+      rightFootTarget: {x: backFootX, y: floorY},
+      leftArmBend: facing,
+      rightArmBend: facing === 1 ? -1 : 1,
+      leftLegBend: facing === 1 ? -1 : 1,
+      rightLegBend: facing === 1 ? -1 : 1,
+    },
+    footLock: {
+      left: true,
+      right: true,
+      leftPlantX: frontFootX,
+      rightPlantX: backFootX,
+    },
+  };
+};
+
+/**
+ * High-speed dash pose with strong forward line-of-action, head lag, and trailing limbs.
+ */
+export const createDashPose = ({
+  hipX,
+  hipYOffset = 0,
+  floorY,
+  facing = 1,
+  intensity01 = 1,
+  leanDeg = 42,
+}: {
+  readonly hipX: number;
+  readonly hipYOffset?: number;
+  readonly floorY: number;
+  readonly facing?: 1 | -1;
+  readonly intensity01?: number;
+  readonly leanDeg?: number;
+}): ActionPoseResult => {
+  const k = clamp(intensity01, 0, 1);
+  const hip: Vec2 = {x: hipX, y: floorY - 80 + hipYOffset};
+  const torsoAngle = facing * lerp(24, leanDeg, k);
+
+  return {
+    pose: {
+      hip,
+      torsoAngle,
+      headTilt: -facing * lerp(12, 24, k),
+      leftHandTarget: {
+        x: hip.x - facing * 42,
+        y: hip.y - 36,
+      },
+      rightHandTarget: {
+        x: hip.x + facing * 46,
+        y: hip.y - 48,
+      },
+      leftFootTarget: {
+        x: hip.x - facing * 50,
+        y: Math.min(floorY, hip.y + 62),
+      },
+      rightFootTarget: {
+        x: hip.x + facing * 44,
+        y: Math.min(floorY, hip.y + 68),
+      },
+      leftArmBend: facing,
+      rightArmBend: facing,
+      leftLegBend: facing === 1 ? -1 : 1,
+      rightLegBend: facing === 1 ? -1 : 1,
+    },
+    footLock: {
+      left: false,
+      right: false,
+      leftPlantX: hip.x - facing * 50,
+      rightPlantX: hip.x + facing * 44,
+    },
+  };
+};
+
+/**
+ * Wide planted parry / bare-hand block stance (both feet locked to floorY).
+ */
+export const createParryPose = ({
+  hipX,
+  floorY,
+  facing = 1,
+  block01 = 1,
+  targetYOffset = -112,
+}: {
+  readonly hipX: number;
+  readonly floorY: number;
+  readonly facing?: 1 | -1;
+  readonly block01?: number;
+  readonly targetYOffset?: number;
+}): ActionPoseResult => {
+  const b = clamp(block01, 0, 1);
+  // Weight shifts forward onto lead foot to brace against incoming force
+  const hip: Vec2 = {x: hipX + facing * 12 * b, y: floorY - 88};
+  const frontFootX = hipX + facing * 46;
+  const backFootX = hipX - facing * 52;
+
+  return {
+    pose: {
+      hip,
+      torsoAngle: facing * lerp(12, 26, b),
+      headTilt: -facing * lerp(6, 16, b),
+      // Asymmetric arms: rear hand tight guard at chest, front hand snaps out to parry
+      leftHandTarget: {
+        x: hip.x - facing * 18,
+        y: hip.y - 34,
+      },
+      rightHandTarget: {
+        x: hip.x + facing * lerp(36, 78, b),
+        y: lerp(hip.y - 44, floorY + targetYOffset, b),
+      },
+      leftFootTarget: {x: frontFootX, y: floorY},
+      rightFootTarget: {x: backFootX, y: floorY},
+      leftArmBend: facing === 1 ? -1 : 1,
+      rightArmBend: facing,
+      leftLegBend: facing === 1 ? -1 : 1,
+      rightLegBend: facing === 1 ? -1 : 1,
+    },
+    footLock: {
+      left: true,
+      right: true,
+      leftPlantX: frontFootX,
+      rightPlantX: backFootX,
+    },
+  };
+};
+
+/**
+ * Knockback / skid recoil pose with feet grounded on floorY.
+ */
+export const createRecoilPose = ({
+  hipX,
+  floorY,
+  facing = -1,
+  recoil01,
+}: {
+  readonly hipX: number;
+  readonly floorY: number;
+  readonly facing?: 1 | -1;
+  readonly recoil01: number;
+}): ActionPoseResult => {
+  const r = clamp(recoil01, 0, 1);
+  const hip: Vec2 = {x: hipX, y: floorY - 92 + Math.sin(r * Math.PI) * 6};
+  const frontFootX = hipX + facing * 36;
+  const backFootX = hipX - facing * 32;
+
+  return {
+    pose: {
+      hip,
+      torsoAngle: -facing * lerp(4, 22, r),
+      headTilt: facing * lerp(2, 10, r),
+      leftHandTarget: {
+        x: hip.x + facing * 44,
+        y: hip.y - 74,
+      },
+      rightHandTarget: {
+        x: hip.x + facing * 28,
+        y: hip.y - 52,
+      },
+      leftFootTarget: {x: frontFootX, y: floorY},
+      rightFootTarget: {x: backFootX, y: floorY},
+      leftArmBend: facing,
+      rightArmBend: facing,
+      leftLegBend: facing === 1 ? -1 : 1,
+      rightLegBend: facing === 1 ? -1 : 1,
+    },
+    footLock: {
+      left: true,
+      right: true,
+      leftPlantX: frontFootX,
+      rightPlantX: backFootX,
+    },
+  };
+};
+
+export type DynamicCameraState = {
+  readonly focusX: number;
+  readonly focusY: number;
+  readonly zoom: number;
+  readonly shakeX: number;
+  readonly shakeY: number;
+};
+
+/**
+ * Dynamic camera tracker combining:
+ * - look-ahead follow (stickman-video-skill)
+ * - two-actor midpoint blending & subtle handheld drift (stickman-animation-studio)
+ * - beat zoom punch & exponentially damped shake
+ */
+export const computeDynamicCamera = ({
+  frame,
+  focusPoint,
+  secondaryPoint,
+  midBlend = 0.35,
+  lookAheadX = 0,
+  baseZoom = 1,
+  beatZoomFrame,
+  beatZoomBoost = 0,
+  shakeStartFrame,
+  shakePeakAmp = 0,
+  handheldAmp = 2.2,
+}: {
+  readonly frame: number;
+  readonly focusPoint: Vec2;
+  readonly secondaryPoint?: Vec2;
+  readonly midBlend?: number;
+  readonly lookAheadX?: number;
+  readonly baseZoom?: number;
+  readonly beatZoomFrame?: number;
+  readonly beatZoomBoost?: number;
+  readonly shakeStartFrame?: number;
+  readonly shakePeakAmp?: number;
+  readonly handheldAmp?: number;
+}): DynamicCameraState => {
+  let targetX = focusPoint.x + lookAheadX;
+  let targetY = focusPoint.y;
+
+  if (secondaryPoint) {
+    const midX = (focusPoint.x + secondaryPoint.x) * 0.5;
+    const midY = (focusPoint.y + secondaryPoint.y) * 0.5;
+    targetX = lerp(targetX, midX, midBlend);
+    targetY = lerp(targetY, midY, midBlend);
+  }
+
+  // Subtle alive handheld drift (stickman-animation-studio)
+  const driftX =
+    (Math.sin(frame / 23) * 0.65 + Math.sin(frame / 11) * 0.35) * handheldAmp;
+  const driftY = Math.cos(frame / 29) * handheldAmp * 0.7;
+
+  // Beat zoom punch eased over 6 frames
+  let zoom = baseZoom;
+  if (beatZoomFrame !== undefined && frame >= beatZoomFrame && beatZoomBoost > 0) {
+    const tZoom = Easing.out(Easing.cubic)(clamp((frame - beatZoomFrame) / 6, 0, 1));
+    zoom *= 1 + beatZoomBoost * tZoom;
+  }
+
+  // Exponentially damped seeded impact shake
+  let shakeX = 0;
+  let shakeY = 0;
+  if (
+    shakeStartFrame !== undefined &&
+    frame >= shakeStartFrame &&
+    shakePeakAmp > 0
+  ) {
+    const elapsed = frame - shakeStartFrame;
+    if (elapsed < 72) {
+      const amp = shakePeakAmp * Math.exp(-elapsed * 0.085);
+      shakeX = (random(`dyn-cam-sx-${frame}`) - 0.5) * 2 * amp;
+      shakeY = (random(`dyn-cam-sy-${frame}`) - 0.5) * 2 * amp;
+    }
+  }
+
+  return {
+    focusX: targetX + driftX + shakeX,
+    focusY: targetY + driftY + shakeY,
+    zoom,
+    shakeX,
+    shakeY,
   };
 };

@@ -23,17 +23,19 @@ export const lerpVec2 = (a: Vec2, b: Vec2, t: number): Vec2 => {
   };
 };
 
+export const smoothstep01 = (t: number): number => {
+  const k = clamp(t, 0, 1);
+  return k * k * (3 - 2 * k);
+};
+
 export const degToRad = (deg: number): number => {
   return (deg * Math.PI) / 180;
 };
 
 /**
  * Solves analytical 2-bone Inverse Kinematics in 2D space.
- * @param root Origin joint (shoulder or hip)
- * @param target Desired end-effector position (hand or foot)
- * @param length1 Length of first bone (upper arm or thigh)
- * @param length2 Length of second bone (forearm or shin)
- * @param bendDirection +1 or -1 to choose elbow/knee bend side
+ * Note (stick-motion verified invariant): subtracts B with bendDirection
+ * so knees always bend toward the facing side rather than collapsing backward.
  */
 export const solveTwoBoneIK = (
   root: Vec2,
@@ -63,7 +65,6 @@ export const solveTwoBoneIK = (
     y: root.y + Math.sin(angle1) * length1,
   };
 
-  // Clamp end-effector cleanly if target is beyond max reach
   const endAngle = Math.atan2(dy, dx);
   const end: Vec2 =
     rawDist > maxDist
@@ -74,4 +75,121 @@ export const solveTwoBoneIK = (
       : target;
 
   return {joint, end};
+};
+
+export type FootLockSpec = {
+  readonly floorY: number;
+  readonly leftLocked?: boolean;
+  readonly rightLocked?: boolean;
+  readonly leftPlantX?: number;
+  readonly rightPlantX?: number;
+  readonly maxLegReach?: number;
+};
+
+/**
+ * Enforces ground contact & algebraic foot-locking on a pose:
+ * - Locked feet pin cleanly onto (plantX, floorY)
+ * - No foot is ever allowed to sink below floorY
+ * - Hip height adjusts safely if a locked foot would exceed maxLegReach
+ */
+export const enforceFootLock = (
+  hip: Vec2,
+  leftFoot: Vec2,
+  rightFoot: Vec2,
+  spec: FootLockSpec,
+): {
+  readonly hip: Vec2;
+  readonly leftFoot: Vec2;
+  readonly rightFoot: Vec2;
+} => {
+  const maxReach = spec.maxLegReach ?? 112;
+
+  const pinnedLeft: Vec2 = spec.leftLocked
+    ? {x: spec.leftPlantX ?? leftFoot.x, y: spec.floorY}
+    : {x: leftFoot.x, y: Math.min(leftFoot.y, spec.floorY)};
+
+  const pinnedRight: Vec2 = spec.rightLocked
+    ? {x: spec.rightPlantX ?? rightFoot.x, y: spec.floorY}
+    : {x: rightFoot.x, y: Math.min(rightFoot.y, spec.floorY)};
+
+  // Ensure hip never pulls locked feet off the ground by exceeding leg reach
+  let safeHipY = hip.y;
+  const checkFoot = (foot: Vec2, isLocked?: boolean) => {
+    if (!isLocked) {
+      return;
+    }
+    const dx = Math.abs(foot.x - hip.x);
+    if (dx < maxReach - 4) {
+      const maxDy = Math.sqrt(Math.max(16, maxReach * maxReach - dx * dx));
+      const minAllowedHipY = foot.y - maxDy;
+      if (safeHipY < minAllowedHipY) {
+        safeHipY = minAllowedHipY;
+      }
+    }
+  };
+
+  checkFoot(pinnedLeft, spec.leftLocked);
+  checkFoot(pinnedRight, spec.rightLocked);
+
+  return {
+    hip: {x: hip.x, y: safeHipY},
+    leftFoot: pinnedLeft,
+    rightFoot: pinnedRight,
+  };
+};
+
+/**
+ * Computes algebraic foot-locked gait trajectory (stick-motion + C1 cubic Hermite).
+ * During stance (phi < duty), foot offset decreases linearly at -cycleDistance * phi
+ * so world position `hipX + relX` has time-derivative 0 (zero ground slide).
+ */
+export const computeLockedGaitFoot = (
+  hipX: number,
+  phase01: number,
+  cycleDistance: number,
+  duty: number,
+  stepHeight: number,
+  floorY: number,
+  facing: 1 | -1 = 1,
+  landOffsetForward = 52,
+): {readonly foot: Vec2; readonly isStance: boolean} => {
+  const phi = ((phase01 % 1) + 1) % 1;
+  const swingDuty = 1 - duty;
+  const stanceSpan = duty * cycleDistance;
+  const toeOffForward = landOffsetForward - stanceSpan;
+
+  if (phi < duty) {
+    const relForward = landOffsetForward - phi * cycleDistance;
+    return {
+      foot: {
+        x: hipX + facing * relForward,
+        y: floorY,
+      },
+      isStance: true,
+    };
+  }
+
+  // C1-continuous cubic Hermite swing matching exact stance velocity at toe-off & touchdown
+  const s = (phi - duty) / swingDuty;
+  const s2 = s * s;
+  const s3 = s2 * s;
+  const slope = -swingDuty * cycleDistance;
+
+  const h00 = 2 * s3 - 3 * s2 + 1;
+  const h10 = s3 - 2 * s2 + s;
+  const h01 = -2 * s3 + 3 * s2;
+  const h11 = s3 - s2;
+
+  const relForward =
+    h00 * toeOffForward + h10 * slope + h01 * landOffsetForward + h11 * slope;
+  const sinS = Math.sin(s * Math.PI);
+  const lift = stepHeight * sinS * sinS;
+
+  return {
+    foot: {
+      x: hipX + facing * relForward,
+      y: floorY - lift,
+    },
+    isStance: false,
+  };
 };
