@@ -15,11 +15,10 @@ description: Standar animasi pertarungan gaya Alan Becker, atmosfer latar Akadem
 
 ## 2. Desain Karakter & Gerakan Stickman (`StickmanRig`)
 
-- **JANGAN** menempelkan potongan gambar `.jpg`/`.png` ke tubuh stickman yang sedang berlari, melompat, atau bertarung (menghindari efek _paper cutout_ yang kaku).
-- Gambar tubuh stickman secara prosedural menggunakan kurva halus (_smooth rounded joints_, proporsi atletis ramping) dengan aksesori vektor berfisika:
-  - **Raka**: Tubuh hitam solid (`#111111`), syal/ikat pinggang emas berkibar dinamis, **tanpa aura sihir**, hanya percikan angin kinetik putih.
-  - **Leon**: Tubuh gelap dengan _outline_ dan percikan petir biru elektrik (`#00D4FF`), jubah bahu pendek, dan tongkat kristal biru.
-  - **Nadia**: Proporsi lebih ramping, garis kacamata tipis, dan aksen cahaya analisis hijau-toska lembut.
+- **DILARANG** menempelkan potongan `.jpg` mentah berlatar putih (*paper cutout*). Gunakan sprite PNG transparan bersih per segmen tulang di `public/stickman/parts/<karakter>/` (lihat Seksi 5) atau siluet hitam-putih penuh khusus untuk *Impact Frame*:
+  - **Raka**: Seragam hitam lis emas lencana `0`, perban putih lengan & kepalan, syal emas berkibar dinamis, **tanpa aura sihir**, hanya percikan angin kinetik putih.
+  - **Leon**: Tunik aristokrat lencana `1` dengan jubah bahu pendek, *outline*/petir biru elektrik (`#00D4FF`), dan tongkat kristal biru.
+  - **Nadia**: Blazer lencana `42`, rok lipit, kacamata tipis, dan aksen cahaya analisis hijau-toska lembut.
 
 ## 3. Koreografi Pertarungan & Efek Aksi (Alan Becker Style)
 
@@ -31,3 +30,20 @@ description: Standar animasi pertarungan gaya Alan Becker, atmosfer latar Akadem
 
 - Aset ilustrasi karakter manhwa/3D di `public/karakter/` **HANYA** digunakan sebagai _flash cut-in_ dramatis (muncul 0.8–1.5 detik dengan bingkai diagonal tajam, kilatan cahaya, dan _zoom-in_ lambat) saat momen dialog penting, ekspresi kaget/marah, atau tepat sebelum jurus klimaks dilepaskan.
 - Gunakan `mix-blend-mode: multiply` agar latar putihnya menyatu otomatis dengan komposisi.
+
+## 5. Aturan Puppet Rigging dari Aset `public/stickman/` & IK Pole Lock
+
+- **Gunakan Potongan Aset Asli (Bukan Gambar Vektor Rambut Manual):**
+  - Ekstrak kepala, rambut, torso ber-lencana, perban tangan, dan sepatu dari `public/stickman/` menjadi sprite PNG transparan di `public/stickman/parts/<karakter>/` dengan `transformOrigin` tepat di titik sendi (leher, bahu, siku, pinggul, lutut, pergelangan kaki).
+- **Kunci Arah Tekukan Sendi (IK Bend Direction Lock):**
+  - Lutut wajib selalu menekuk ke **depan** sesuai arah hadap karakter (`facing`), dan siku wajib selalu menekuk ke **belakang/bawah** secara alami (dilarang membalik tanda `bendDir` di tengah animasi).
+  - Batasi panjang regangan tulang maksimum 98% dari `L1 + L2` agar sendi tidak pernah mengunci lurus kaku (_hyperextension snap_) atau bergetar.
+- **Sinkronisasi Pose & Aksi:**
+  - _Casting (Leon)_: Satu tangan memegang/mengarahkan tongkat tepat ke pusat lingkaran sihir (`MagicCircle`), tangan lainnya menjaga keseimbangan di belakang, badan condong ke depan 12°, kaki terkunci kokoh di lantai marmer.
+  - _Evade/Dash (Raka)_: Saat menghindar tembakan, lakukan _sidestep / low-duck dash_ di bawah lintasan peluru—tubuh merendah (_crouch_), lutut depan menekuk tajam, kepala menunduk menghindari jalur peluru, kedua lengan berbalut perban dalam posisi _guard_ melindungi wajah, diikuti _afterimage trail_ bersih.
+
+## 6. Aturan Wide Camera Framing (`AlanBeckerSandbox`)
+
+- **Wide Action Framing Default (`0.62` – `0.72`):** Mulai adegan duel pada skala *Wide Shot* (`0.65`) agar tubuh kedua karakter tampil utuh dari ujung rambut hingga pantulan sepatu di lantai marmer `MagicAcademyStage`, serta memberi ruang gerak manuver *dash* dan proyektil sihir.
+- **Kunci Horizon Lantai:** Jadikan garis lantai (`floorY`) sebagai titik jangkar vertikal transformasi zoom kamera sehingga kaki petarung tidak pernah melayang dan selalu bersentuhan presisi dengan refleksinya di setiap tingkat zoom.
+- **Climax Zoom-In (`1.05`):** Lakukan *pan* halus mengikuti Raka saat menghindar (`0.65 -> 0.72`), lalu dorong *zoom in* ke skala `1.05` tepat pada momen klimaks benturan tangan Raka menahan peluru sihir Leon.

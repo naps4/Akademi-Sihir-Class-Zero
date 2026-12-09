@@ -33,9 +33,11 @@ export const degToRad = (deg: number): number => {
 };
 
 /**
- * Solves analytical 2-bone Inverse Kinematics in 2D space.
- * Note (stick-motion verified invariant): subtracts B with bendDirection
- * so knees always bend toward the facing side rather than collapsing backward.
+ * Solves analytical 2-bone Inverse Kinematics in 2D space with:
+ * - Maximum reach clamped strictly to 0.98 * (L1 + L2) to avoid hyperextension snaps/jitter
+ * - Explicit pole lock based on `facing` when `options.limbType` is provided:
+ *   * Knees (`leg`) always bend forward (`+facing`)
+ *   * Elbows (`arm`) always bend downward/backward (`-facing`, `+Y`)
  */
 export const solveTwoBoneIK = (
   root: Vec2,
@@ -43,36 +45,64 @@ export const solveTwoBoneIK = (
   length1: number,
   length2: number,
   bendDirection: 1 | -1 = 1,
+  options?: {
+    readonly limbType?: 'arm' | 'leg';
+    readonly facing?: 1 | -1;
+  },
 ): TwoBoneIKResult => {
   const dx = target.x - root.x;
   const dy = target.y - root.y;
   const rawDist = Math.hypot(dx, dy);
 
-  const minDist = Math.abs(length1 - length2) + 0.001;
-  const maxDist = length1 + length2 - 0.001;
+  const minDist = Math.max(Math.abs(length1 - length2) + 0.5, 4);
+  const maxDist = 0.98 * (length1 + length2);
   const dist = clamp(rawDist, minDist, maxDist);
 
-  const baseAngle = Math.atan2(dy, dx);
+  const baseAngle = rawDist > 0.0001 ? Math.atan2(dy, dx) : Math.PI / 2;
   const cosAngle1 = clamp(
     (length1 * length1 + dist * dist - length2 * length2) / (2 * length1 * dist),
     -1,
     1,
   );
-  const angle1 = baseAngle + bendDirection * Math.acos(cosAngle1);
+  const offsetAngle = Math.acos(cosAngle1);
 
+  const end: Vec2 =
+    Math.abs(dist - rawDist) > 0.001
+      ? {
+          x: root.x + Math.cos(baseAngle) * dist,
+          y: root.y + Math.sin(baseAngle) * dist,
+        }
+      : target;
+
+  let resolvedBend: 1 | -1 = bendDirection;
+  if (options?.limbType && options.facing) {
+    const f = options.facing;
+    const pole =
+      options.limbType === 'leg'
+        ? {x: f * 0.98, y: -0.2} // Knees always bend forward (and up in deep crouch)
+        : {x: -f * 0.42, y: 0.91}; // Elbows always bend naturally back/down
+
+    const midX = (root.x + end.x) * 0.5;
+    const midY = (root.y + end.y) * 0.5;
+
+    const aPlus = baseAngle + offsetAngle;
+    const jPlusX = root.x + Math.cos(aPlus) * length1;
+    const jPlusY = root.y + Math.sin(aPlus) * length1;
+
+    const aMinus = baseAngle - offsetAngle;
+    const jMinusX = root.x + Math.cos(aMinus) * length1;
+    const jMinusY = root.y + Math.sin(aMinus) * length1;
+
+    const dotPlus = (jPlusX - midX) * pole.x + (jPlusY - midY) * pole.y;
+    const dotMinus = (jMinusX - midX) * pole.x + (jMinusY - midY) * pole.y;
+    resolvedBend = dotPlus >= dotMinus ? 1 : -1;
+  }
+
+  const angle1 = baseAngle + resolvedBend * offsetAngle;
   const joint: Vec2 = {
     x: root.x + Math.cos(angle1) * length1,
     y: root.y + Math.sin(angle1) * length1,
   };
-
-  const endAngle = Math.atan2(dy, dx);
-  const end: Vec2 =
-    rawDist > maxDist
-      ? {
-          x: root.x + Math.cos(endAngle) * maxDist,
-          y: root.y + Math.sin(endAngle) * maxDist,
-        }
-      : target;
 
   return {joint, end};
 };

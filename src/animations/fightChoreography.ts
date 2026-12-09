@@ -846,7 +846,7 @@ export const createParryPose = ({
   floorY,
   facing = 1,
   block01 = 1,
-  targetYOffset = -112,
+  targetYOffset = -132,
 }: {
   readonly hipX: number;
   readonly floorY: number;
@@ -863,16 +863,16 @@ export const createParryPose = ({
   return {
     pose: {
       hip,
-      torsoAngle: facing * lerp(12, 26, b),
-      headTilt: -facing * lerp(6, 16, b),
-      // Asymmetric arms: rear hand tight guard at chest, front hand snaps out to parry
+      torsoAngle: facing * lerp(10, 18, b),
+      headTilt: -facing * lerp(6, 12, b),
+      // Asymmetric arms: rear hand tight guard at chest, front hand extends out horizontally to palm-parry
       leftHandTarget: {
-        x: hip.x - facing * 18,
-        y: hip.y - 34,
+        x: hip.x - facing * 14,
+        y: hip.y - 36,
       },
       rightHandTarget: {
-        x: hip.x + facing * lerp(36, 78, b),
-        y: lerp(hip.y - 44, floorY + targetYOffset, b),
+        x: hip.x + facing * lerp(32, 72, b),
+        y: lerp(hip.y - 48, floorY + targetYOffset, b),
       },
       leftFootTarget: {x: frontFootX, y: floorY},
       rightFootTarget: {x: backFootX, y: floorY},
@@ -1021,5 +1021,382 @@ export const computeDynamicCamera = ({
     zoom,
     shakeX,
     shakeY,
+  };
+};
+
+/**
+ * Weighted, asymmetric grounded combat idle stance:
+ * Lead foot planted forward, rear support foot planted behind, 100% locked to floorY.
+ */
+export const createCombatIdlePose = ({
+  hipX,
+  floorY,
+  facing = 1,
+  leanDeg = 8,
+  guardHigh = true,
+}: {
+  readonly hipX: number;
+  readonly floorY: number;
+  readonly facing?: 1 | -1;
+  readonly leanDeg?: number;
+  readonly guardHigh?: boolean;
+}): ActionPoseResult => {
+  const leadFootX = hipX + facing * 34;
+  const rearFootX = hipX - facing * 40;
+  const hip: Vec2 = {x: hipX, y: floorY - 96};
+
+  return {
+    pose: {
+      hip,
+      torsoAngle: facing * leanDeg,
+      headTilt: -facing * leanDeg * 0.45,
+      leftHandTarget: {
+        x: hip.x + facing * (guardHigh ? 34 : 22),
+        y: hip.y - (guardHigh ? 56 : 42),
+      },
+      rightHandTarget: {
+        x: hip.x - facing * (guardHigh ? 10 : 28),
+        y: hip.y - (guardHigh ? 38 : 48),
+      },
+      leftFootTarget: {x: leadFootX, y: floorY},
+      rightFootTarget: {x: rearFootX, y: floorY},
+      leftArmBend: facing,
+      rightArmBend: facing === 1 ? -1 : 1,
+      leftLegBend: facing === 1 ? -1 : 1,
+      rightLegBend: facing === 1 ? -1 : 1,
+    },
+    footLock: {
+      left: true,
+      right: true,
+      leftPlantX: leadFootX,
+      rightPlantX: rearFootX,
+    },
+  };
+};
+
+/**
+ * Low-duck / sidestep evasion dash pose:
+ * Front knee bends sharply forward, torso dips low under incoming magic beam,
+ * both bandage-wrapped forearms pull into tight protective boxing guard near chin.
+ */
+export const createDuckDodgePose = ({
+  hipX,
+  floorY,
+  facing = 1,
+  duck01 = 1,
+}: {
+  readonly hipX: number;
+  readonly floorY: number;
+  readonly facing?: 1 | -1;
+  readonly duck01?: number;
+}): ActionPoseResult => {
+  const d = clamp(duck01, 0, 1);
+  const hip: Vec2 = {x: hipX, y: floorY - lerp(92, 68, d)};
+  const frontFootX = hipX + facing * lerp(36, 48, d);
+  const backFootX = hipX - facing * lerp(40, 56, d);
+
+  return {
+    pose: {
+      hip,
+      torsoAngle: facing * lerp(14, 42, d),
+      headTilt: -facing * lerp(6, 18, d),
+      leftHandTarget: {
+        x: hip.x + facing * 34,
+        y: hip.y - 42,
+      },
+      rightHandTarget: {
+        x: hip.x + facing * 24,
+        y: hip.y - 34,
+      },
+      leftFootTarget: {x: frontFootX, y: floorY},
+      rightFootTarget: {x: backFootX, y: floorY},
+      leftArmBend: facing,
+      rightArmBend: facing,
+      leftLegBend: facing === 1 ? -1 : 1,
+      rightLegBend: facing === 1 ? -1 : 1,
+    },
+    footLock: {
+      left: true,
+      right: true,
+      leftPlantX: frontFootX,
+      rightPlantX: backFootX,
+    },
+  };
+};
+
+/**
+ * Horizontal straight-aim magic cast pose (Leon):
+ * Wand hand aims level horizontally at targetYOffset (shoulder/chest level)
+ * while rear balance hand tucks neatly forward-down without poking past back silhouette.
+ */
+export const createHorizontalCastPose = ({
+  hipX,
+  floorY,
+  facing = -1,
+  cast01 = 1,
+  targetYOffset = -190,
+}: {
+  readonly hipX: number;
+  readonly floorY: number;
+  readonly facing?: 1 | -1;
+  readonly cast01?: number;
+  readonly targetYOffset?: number;
+}): ActionPoseResult => {
+  const c = clamp(cast01, 0, 1.05);
+  const hip: Vec2 = {x: hipX, y: floorY - lerp(90, 94, clamp(c, 0, 1))};
+  const frontFootX = hipX + facing * 34;
+  const backFootX = hipX - facing * 38;
+
+  return {
+    pose: {
+      hip,
+      torsoAngle: facing * lerp(-10, 10, clamp(c, 0, 1)),
+      headTilt: -facing * lerp(-8, 6, clamp(c, 0, 1)),
+      leftHandTarget: {
+        x: hip.x + facing * lerp(8, 22, clamp(c, 0, 1)),
+        y: hip.y - lerp(34, 42, clamp(c, 0, 1)),
+      },
+      rightHandTarget: {
+        x: hip.x + facing * lerp(-14, 66, c),
+        y: lerp(hip.y - 46, floorY + targetYOffset, clamp(c, 0, 1)),
+      },
+      leftFootTarget: {x: frontFootX, y: floorY},
+      rightFootTarget: {x: backFootX, y: floorY},
+      leftArmBend: facing,
+      rightArmBend: facing,
+      leftLegBend: facing === 1 ? -1 : 1,
+      rightLegBend: facing === 1 ? -1 : 1,
+    },
+    footLock: {
+      left: true,
+      right: true,
+      leftPlantX: frontFootX,
+      rightPlantX: backFootX,
+    },
+  };
+};
+
+/**
+ * Grounded kneeling pose with both hands naturally holding a fallen exam card.
+ */
+export const createKneelHoldCardPose = ({
+  hipX,
+  floorY,
+  facing = 1,
+  trembleY = 0,
+}: {
+  readonly hipX: number;
+  readonly floorY: number;
+  readonly facing?: 1 | -1;
+  readonly trembleY?: number;
+}): ActionPoseResult => {
+  const frontFootX = hipX - facing * 42;
+  const backFootX = hipX - facing * 26;
+  const hip: Vec2 = {x: hipX, y: floorY - 56 + trembleY};
+
+  return {
+    pose: {
+      hip,
+      torsoAngle: facing * 14,
+      headTilt: facing * 8,
+      leftHandTarget: {x: hip.x + facing * 34, y: floorY - 84 + trembleY * 0.6},
+      rightHandTarget: {x: hip.x + facing * 40, y: floorY - 80 + trembleY * 0.6},
+      leftFootTarget: {x: frontFootX, y: floorY},
+      rightFootTarget: {x: backFootX, y: floorY},
+      leftArmBend: facing,
+      rightArmBend: facing,
+      leftLegBend: facing === 1 ? -1 : 1,
+      rightLegBend: facing === 1 ? -1 : 1,
+    },
+    footLock: {
+      left: true,
+      right: true,
+      leftPlantX: frontFootX,
+      rightPlantX: backFootX,
+    },
+  };
+};
+
+export const SNAPPY_TIMING = {
+  anticipationFrames: 6,
+  actionSnapFrames: 3,
+  projectileChargeFrames: 2,
+  projectileTravelFrames: 5,
+  hitStopFrames: 4,
+  bwImpactFrames: 2,
+} as const;
+
+export type PoseToPoseSnapResult = {
+  readonly pose: StickmanPose;
+  readonly footLock: FootLockResult;
+  readonly anticipationAmount: number;
+  readonly isSmearActive: boolean;
+  readonly phase: 'anticipation' | 'snap' | 'hold';
+};
+
+/**
+ * Calibrated 60fps Snappy 3-Phase Pose-to-Pose Snapping evaluator:
+ * 1) Anticipation (6 frames): compress & wind up into anticPose
+ * 2) Action Snap (max 3 frames): explosive Easing.out(Easing.exp) snap to climaxPose + 2-frame smear
+ * 3) Hold & Settle (10-15+ frames): hold crisp climax silhouette with subtle micro-settle
+ */
+export const evaluatePoseToPoseSnap = ({
+  frame,
+  startFrame,
+  anticFrames = SNAPPY_TIMING.anticipationFrames,
+  snapFrames = SNAPPY_TIMING.actionSnapFrames,
+  restPose,
+  anticPose,
+  climaxPose,
+}: {
+  readonly frame: number;
+  readonly startFrame: number;
+  readonly anticFrames?: number;
+  readonly snapFrames?: number;
+  readonly restPose: ActionPoseResult;
+  readonly anticPose: ActionPoseResult;
+  readonly climaxPose: ActionPoseResult;
+}): PoseToPoseSnapResult => {
+  const effectiveSnap = Math.min(SNAPPY_TIMING.actionSnapFrames, snapFrames);
+  const local = Math.max(0, frame - startFrame);
+
+  // Phase 1: Anticipation (6-8 frames)
+  if (local < anticFrames) {
+    const t = Easing.inOut(Easing.quad)(clamp(local / anticFrames, 0, 1));
+    return {
+      pose: {
+        hip: lerpVec2(restPose.pose.hip, anticPose.pose.hip, t),
+        torsoAngle: lerp(restPose.pose.torsoAngle, anticPose.pose.torsoAngle, t),
+        headTilt: lerp(
+          restPose.pose.headTilt ?? 0,
+          anticPose.pose.headTilt ?? 0,
+          t,
+        ),
+        leftHandTarget: lerpVec2(
+          restPose.pose.leftHandTarget,
+          anticPose.pose.leftHandTarget,
+          t,
+        ),
+        rightHandTarget: lerpVec2(
+          restPose.pose.rightHandTarget,
+          anticPose.pose.rightHandTarget,
+          t,
+        ),
+        leftFootTarget: lerpVec2(
+          restPose.pose.leftFootTarget,
+          anticPose.pose.leftFootTarget,
+          t,
+        ),
+        rightFootTarget: lerpVec2(
+          restPose.pose.rightFootTarget,
+          anticPose.pose.rightFootTarget,
+          t,
+        ),
+        leftArmBend: anticPose.pose.leftArmBend,
+        rightArmBend: anticPose.pose.rightArmBend,
+        leftLegBend: anticPose.pose.leftLegBend,
+        rightLegBend: anticPose.pose.rightLegBend,
+      },
+      footLock: {
+        left: anticPose.footLock.left,
+        right: anticPose.footLock.right,
+        leftPlantX: lerp(
+          restPose.footLock.leftPlantX,
+          anticPose.footLock.leftPlantX,
+          t,
+        ),
+        rightPlantX: lerp(
+          restPose.footLock.rightPlantX,
+          anticPose.footLock.rightPlantX,
+          t,
+        ),
+      },
+      anticipationAmount: t,
+      isSmearActive: false,
+      phase: 'anticipation',
+    };
+  }
+
+  // Phase 2: Action Snap (max 3 frames with Easing.out(Easing.exp))
+  const snapLocal = local - anticFrames;
+  if (snapLocal < effectiveSnap) {
+    const t = Easing.out(Easing.exp)(clamp(snapLocal / effectiveSnap, 0, 1));
+    return {
+      pose: {
+        hip: lerpVec2(anticPose.pose.hip, climaxPose.pose.hip, t),
+        torsoAngle: lerp(
+          anticPose.pose.torsoAngle,
+          climaxPose.pose.torsoAngle,
+          t,
+        ),
+        headTilt: lerp(
+          anticPose.pose.headTilt ?? 0,
+          climaxPose.pose.headTilt ?? 0,
+          t,
+        ),
+        leftHandTarget: lerpVec2(
+          anticPose.pose.leftHandTarget,
+          climaxPose.pose.leftHandTarget,
+          t,
+        ),
+        rightHandTarget: lerpVec2(
+          anticPose.pose.rightHandTarget,
+          climaxPose.pose.rightHandTarget,
+          t,
+        ),
+        leftFootTarget: lerpVec2(
+          anticPose.pose.leftFootTarget,
+          climaxPose.pose.leftFootTarget,
+          t,
+        ),
+        rightFootTarget: lerpVec2(
+          anticPose.pose.rightFootTarget,
+          climaxPose.pose.rightFootTarget,
+          t,
+        ),
+        leftArmBend: climaxPose.pose.leftArmBend,
+        rightArmBend: climaxPose.pose.rightArmBend,
+        leftLegBend: climaxPose.pose.leftLegBend,
+        rightLegBend: climaxPose.pose.rightLegBend,
+      },
+      footLock: {
+        left: climaxPose.footLock.left,
+        right: climaxPose.footLock.right,
+        leftPlantX: lerp(
+          anticPose.footLock.leftPlantX,
+          climaxPose.footLock.leftPlantX,
+          t,
+        ),
+        rightPlantX: lerp(
+          anticPose.footLock.rightPlantX,
+          climaxPose.footLock.rightPlantX,
+          t,
+        ),
+      },
+      anticipationAmount: 0,
+      isSmearActive: snapLocal < 2,
+      phase: 'snap',
+    };
+  }
+
+  // Phase 3: Hold & Settle (10-15+ frames) with tiny 3-frame micro-settle
+  const holdLocal = snapLocal - effectiveSnap;
+  const settle =
+    holdLocal < 4
+      ? Math.sin((holdLocal / 4) * Math.PI) * 2.2
+      : 0;
+
+  return {
+    pose: {
+      ...climaxPose.pose,
+      hip: {
+        x: climaxPose.pose.hip.x + settle * 0.6,
+        y: climaxPose.pose.hip.y + settle * 0.4,
+      },
+    },
+    footLock: climaxPose.footLock,
+    anticipationAmount: 0,
+    isSmearActive: false,
+    phase: 'hold',
   };
 };

@@ -1,64 +1,69 @@
 import React from 'react';
 import {Easing, interpolate, useCurrentFrame, useVideoConfig} from 'remotion';
 import {
-  getActiveDialogueAtFrame,
-  type SpeakerName,
+  getActiveDialogAtFrame,
+  type DialogLine,
 } from '../episodes/ep01/part1Script';
 
 const SPEAKER_STYLES: Record<
-  SpeakerName,
+  DialogLine['speaker'],
   {
     readonly badgeBg: string;
     readonly badgeText: string;
     readonly textColor: string;
+    readonly label: string;
   }
 > = {
-  'RAKA (VO)': {
+  RAKA_VO: {
     badgeBg: '#0f172a',
     badgeText: '#fde047',
     textColor: '#fef08a',
+    label: 'RAKA (VO)',
   },
   RAKA: {
     badgeBg: '#09090b',
     badgeText: '#ffffff',
     textColor: '#ffffff',
+    label: 'RAKA',
   },
   LEON: {
     badgeBg: '#0369a1',
     badgeText: '#e0f2fe',
     textColor: '#ffffff',
+    label: 'LEON',
   },
   NADIA: {
     badgeBg: '#166534',
     badgeText: '#dcfce7',
     textColor: '#ffffff',
+    label: 'NADIA',
   },
 };
 
 export type SubtitleOverlayProps = {
-  /** Safe Zone bottom offset in portrait 9:16 (defaults to 390px) */
+  /** Safe Zone bottom offset in portrait 9:16 (defaults to 110px near lower marble floor) */
   readonly safeBottomPx?: number;
 };
 
 /**
- * Displays anime-style dialogue subtitles inside the TikTok/Shorts Safe Zone (9:16)
- * or cinema bottom safe area (16:9), with a distinct visual treatment for Voice Over (VO).
+ * Displays anime-style dialogue subtitles at the lower marble floor safe area
+ * (centered horizontally), with speaker badge and crisp dark translucent box.
  */
 export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
-  safeBottomPx = 390,
+  safeBottomPx = 110,
 }) => {
   const frame = useCurrentFrame();
   const {width, height} = useVideoConfig();
   const isPortrait = height > width;
 
-  const active = getActiveDialogueAtFrame(frame);
+  const active = getActiveDialogAtFrame(frame);
   if (!active) {
     return null;
   }
 
-  const {cue, localFrame} = active;
+  const {cue, localFrame, durationInFrames} = active;
   const palette = SPEAKER_STYLES[cue.speaker];
-  const isVO = Boolean(cue.isVO);
+  const isVO = cue.speaker === 'RAKA_VO';
 
   const fadeIn = interpolate(localFrame, [0, 8], [0, 1], {
     extrapolateLeft: 'clamp',
@@ -67,7 +72,7 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
   });
   const fadeOut = interpolate(
     localFrame,
-    [Math.max(0, cue.durationInFrames - 8), cue.durationInFrames],
+    [Math.max(0, durationInFrames - 8), durationInFrames],
     [1, 0],
     {
       extrapolateLeft: 'clamp',
@@ -85,29 +90,31 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
     <div
       style={{
         position: 'absolute',
-        left: isPortrait ? 64 : 220,
-        right: isPortrait ? 168 : 220,
-        bottom: isPortrait ? safeBottomPx : 64,
+        left: '50%',
+        bottom: isPortrait ? safeBottomPx : 65,
+        width: '86%',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
+        textAlign: 'center',
         pointerEvents: 'none',
         opacity,
-        translate: `0px ${popY}px`,
+        transform: `translate(-50%, ${popY}px)`,
         zIndex: 50,
       }}
     >
-      {/* Speaker label pill with VO indicator when Voice Over */}
+      {/* Speaker label pill centered right above dialogue */}
       <div
         style={{
           display: 'inline-flex',
           alignItems: 'center',
+          justifyContent: 'center',
           gap: 10,
-          padding: '6px 20px',
-          marginBottom: 12,
-          borderRadius: 6,
+          padding: '5px 18px',
+          marginBottom: 8,
+          borderRadius: 8,
           backgroundColor: palette.badgeBg,
-          border: isVO ? '3px solid #eab308' : '3px solid #09090b',
+          border: isVO ? '2.5px solid #eab308' : '2.5px solid #09090b',
           boxShadow: '0 4px 12px rgba(0, 0, 0, 0.55)',
         }}
       >
@@ -117,7 +124,7 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
               backgroundColor: '#eab308',
               color: '#09090b',
               fontFamily: 'Arial Black, Impact, sans-serif',
-              fontSize: 18,
+              fontSize: 17,
               padding: '2px 7px',
               borderRadius: 4,
               letterSpacing: 1,
@@ -130,16 +137,16 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
           style={{
             color: palette.badgeText,
             fontFamily: 'Arial Black, Impact, sans-serif',
-            fontSize: isPortrait ? 25 : 26,
+            fontSize: isPortrait ? 23 : 24,
             letterSpacing: 1.5,
             lineHeight: 1,
           }}
         >
-          {cue.speaker}
+          {palette.label}
         </span>
       </div>
 
-      {/* Anime dialogue / VO text with thick black outline */}
+      {/* Anime dialogue / VO text inside dark translucent rounded box */}
       <div
         style={{
           textAlign: 'center',
@@ -148,16 +155,18 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
             ? 'Georgia, Times New Roman, serif'
             : 'Arial, Helvetica, sans-serif',
           fontStyle: isVO ? 'italic' : 'normal',
-          fontSize: isPortrait ? 40 : 44,
+          fontSize: isPortrait ? 37 : 40,
           fontWeight: 900,
-          lineHeight: 1.28,
-          padding: isVO ? '10px 24px' : undefined,
-          borderRadius: isVO ? 10 : undefined,
-          backgroundColor: isVO ? 'rgba(9, 9, 11, 0.55)' : undefined,
-          WebkitTextStroke: '2.5px #09090b',
+          lineHeight: 1.26,
+          padding: '10px 18px',
+          borderRadius: 10,
+          backgroundColor: 'rgba(10, 15, 28, 0.75)',
+          border: '1px solid rgba(255, 255, 255, 0.14)',
+          boxShadow: '0 6px 20px rgba(0, 0, 0, 0.6)',
+          WebkitTextStroke: '2px #09090b',
           paintOrder: 'stroke fill',
           textShadow:
-            '-3px -3px 0 #09090b, 3px -3px 0 #09090b, -3px 3px 0 #09090b, 3px 3px 0 #09090b, 0 5px 14px rgba(0, 0, 0, 0.85)',
+            '-2px -2px 0 #09090b, 2px -2px 0 #09090b, -2px 2px 0 #09090b, 2px 2px 0 #09090b',
         }}
       >
         {isVO ? `"${cue.text}"` : cue.text}

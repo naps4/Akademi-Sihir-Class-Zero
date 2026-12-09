@@ -1,11 +1,15 @@
 import React from 'react';
-import {AbsoluteFill, random, useCurrentFrame, useVideoConfig} from 'remotion';
+import {AbsoluteFill, Img, random, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 
 export type MagicAcademyStageProps = {
   /** Horizontal camera offset (px) to drive 3-layer parallax depth */
   readonly cameraPanX?: number;
   /** Vertical camera offset (px) */
   readonly cameraPanY?: number;
+  /** Optional explicit floor Y coordinate (e.g. 1480 for Ep01_Part1 portrait) */
+  readonly floorYOverride?: number;
+  /** Optional dimmed & blurred background NPC student crowd silhouettes */
+  readonly showCrowd?: boolean;
   /** Main characters & effects rendered on the battle plane */
   readonly children?: React.ReactNode;
   /**
@@ -26,13 +30,15 @@ export const getAcademyFloorY = (height: number): number => {
 export const MagicAcademyStage: React.FC<MagicAcademyStageProps> = ({
   cameraPanX = 0,
   cameraPanY = 0,
+  floorYOverride,
+  showCrowd = false,
   children,
   reflectionContent,
 }) => {
   const frame = useCurrentFrame();
   const {width, height} = useVideoConfig();
   const isPortrait = height > width;
-  const floorY = getAcademyFloorY(height);
+  const floorY = floorYOverride ?? getAcademyFloorY(height);
 
   // Layer parallax factors
   const farX = cameraPanX * 0.12;
@@ -83,9 +89,21 @@ export const MagicAcademyStage: React.FC<MagicAcademyStageProps> = ({
         <defs>
           <linearGradient id="ab-sky-grad" x1="0%" y1="0%" x2="0%" y2="100%">
             <stop offset="0%" stopColor="#0B0E17" />
-            <stop offset="52%" stopColor="#161E33" />
-            <stop offset="100%" stopColor="#242E49" />
+            <stop offset="52%" stopColor="#131A2D" />
+            <stop offset="100%" stopColor="#1E293B" />
           </linearGradient>
+
+          <filter id="ab-npc-silhouette" colorInterpolationFilters="sRGB">
+            <feColorMatrix
+              type="matrix"
+              values="
+                0 0 0 0 0.03
+                0 0 0 0 0.05
+                0 0 0 0 0.09
+                -2.6 -2.6 -2.6 7.3 0
+              "
+            />
+          </filter>
 
           <radialGradient id="ab-arena-backlight" cx="50%" cy="48%" r="54%">
             <stop offset="0%" stopColor="#dbeafe" stopOpacity={0.55} />
@@ -403,6 +421,60 @@ export const MagicAcademyStage: React.FC<MagicAcademyStageProps> = ({
           </g>
         </g>
       </svg>
+
+      {/* Optional background NPC crowd silhouettes (scaled 0.65x of main fighters, blurred & low opacity) */}
+      {showCrowd ? (
+        <div
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            top: 0,
+            height: floorY,
+            overflow: 'hidden',
+            pointerEvents: 'none',
+          }}
+        >
+          {(() => {
+            const npcSrc = staticFile('karakter/Npc lainnya.jpg');
+            const crowdH = isPortrait ? 235 : 195;
+            const crowdW = Math.round(crowdH * (2720 / 1530));
+            return (
+              <>
+                <Img
+                  src={npcSrc}
+                  style={{
+                    position: 'absolute',
+                    left: Math.round(width * 0.03 + midX * 0.65),
+                    top: floorY - crowdH + 8,
+                    width: crowdW,
+                    height: crowdH,
+                    objectFit: 'cover',
+                    opacity: 0.22,
+                    filter: 'url(#ab-npc-silhouette) blur(3px)',
+                    mixBlendMode: 'normal',
+                  }}
+                />
+                <Img
+                  src={npcSrc}
+                  style={{
+                    position: 'absolute',
+                    right: Math.round(width * 0.03 - midX * 0.65),
+                    top: floorY - crowdH + 10,
+                    width: crowdW,
+                    height: crowdH,
+                    objectFit: 'cover',
+                    opacity: 0.22,
+                    transform: 'scaleX(-1)',
+                    filter: 'url(#ab-npc-silhouette) blur(3px)',
+                    mixBlendMode: 'normal',
+                  }}
+                />
+              </>
+            );
+          })()}
+        </div>
+      ) : null}
 
       {/* Inverted character reflection clipped cleanly inside the glossy floor */}
       {reflectionContent ? (

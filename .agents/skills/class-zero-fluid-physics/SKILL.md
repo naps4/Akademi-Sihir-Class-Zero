@@ -25,3 +25,26 @@ description: Aturan fisika animasi 2D bergaya Alan Becker (Squash & Stretch, Ove
      - Siku & Lutut menyusul di `frame - 4`
      - Pergelangan Tangan, Ujung Tongkat, & Syal Emas menyusul di `frame - 6`
    - Efek berantai ini otomatis menciptakan lengkungan pukulan (_arc_) dan kibaran kain yang luwes.
+
+---
+
+# Standar Motion Craft (Diserap dari `animation-principles`)
+
+5. **Tiga Lapisan Gerak (Primary, Secondary, Ambient):**
+   - Gerakan yang meyakinkan selalu menjalankan 3 lapisan bersamaan:
+     - **Primary (Hero Move):** Aksi utama yang dikejar mata (ayunan tongkat, dash, tangkisan).
+     - **Secondary (Support):** Reaksi pendukung dengan jeda 2–4 frame (pergeseran bayangan lantai, guncangan rambut/syal/jubah, partikel pecahan).
+     - **Ambient (Texture):** Kehidupan latar halus yang konsisten tanpa mencuri fokus (siklus napas dada/lutut, kibaran pelan bendera akademi).
+
+6. **Katalog Kurva Cubic-Bezier & Spring Presets (`Easing.bezier` / `spring()`):**
+   - Hindari kurva `linear` kecuali untuk putaran konstan (seperti `MagicCircle` berputar). Terapkan kurva sesuai intensi:
+     - **Enter / Snap Masuk (Snappy):** `Easing.bezier(0.22, 1, 0.36, 1)` (*easeOutQuint*) atau `Easing.bezier(0.16, 1, 0.3, 1)` (*easeOutExpo*) — cepat di awal, mengerem halus saat mendarat.
+     - **Exit / Tarik Cepat:** `Easing.bezier(0.7, 0, 0.84, 0)` (*easeInExpo*).
+     - **Move / Reposisi Kamera:** `Easing.bezier(0.65, 0, 0.35, 1)` (*easeInOutCubic*).
+     - **Heavy Weight / Overshoot:** `Easing.bezier(0.34, 1.56, 0.64, 1)` (*easeOutBack*) atau `spring({ stiffness: 280..320, damping: 14..28, mass: 0.7..1 })`.
+
+7. **Aturan Staging, Arcs & 1/3 Rule:**
+   - **Arcs:** Gerakan tangan, tongkat, atau kaki dilarang lurus mekanis; lintasan harus melengkung halus lewat kurva Bezier atau interpolasi sendi IK bertahap.
+   - **The 1/3 Rule (Simultaneity & Distance):** Saat ada 3+ elemen di layar (misalnya Raka, Nadia, Leon, Cut-In), maksimal 1/3 elemen bergerak eksplosif pada satu waktu; sisanya menahan pose (*hold*) atau bergerak ambient agar titik fokus mata pembaca tetap jelas.
+   - **Distance-to-Duration Scaling:** Jaga kecepatan persepsi tetap konsisten dengan `duration ≈ base_ms * sqrt(distance_px / base_distance_px)`.
+   - **Follow-Through & Solid Drawing:** Pertahankan konsistensi perspektif, kontak sepatu di lantai (`groundY`), dan pendaratan bayangan yang bergeser searah gerak tokoh.
